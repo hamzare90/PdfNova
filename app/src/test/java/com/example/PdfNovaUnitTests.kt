@@ -97,9 +97,10 @@ class PdfNovaUnitTests {
         assertEquals(0.6f, draggedOffPage.right - draggedOffPage.left, 0.001f)
         assertEquals(0.4f, draggedOffPage.bottom - draggedOffPage.top, 0.001f)
 
+        // A collapsed rect grows back to the minimum usable size (float rounding allowed for).
         val collapsed = SignatureGeometry.clamp(NormalizedRect(0.5f, 0.5f, 0.5f, 0.5f))
-        assertTrue(collapsed.right - collapsed.left >= SignatureGeometry.MIN_WIDTH)
-        assertTrue(collapsed.bottom - collapsed.top >= SignatureGeometry.MIN_HEIGHT)
+        assertTrue(collapsed.right - collapsed.left >= SignatureGeometry.MIN_WIDTH - 0.0005f)
+        assertTrue(collapsed.bottom - collapsed.top >= SignatureGeometry.MIN_HEIGHT - 0.0005f)
     }
 
     @Test
