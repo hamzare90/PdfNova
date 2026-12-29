@@ -18,11 +18,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      # Robolectric's API 36 runtime (android-all 16) needs Java 21, so the tests run on 21.
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       # The repository ships gradle/wrapper/gradle-wrapper.properties but no gradlew
       # script or wrapper jar, so CI installs Gradle itself instead of calling ./gradlew.
@@ -57,9 +58,8 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
-      # Tests run after the APK is published so a failing test does not block the build artifact.
+      # Tests run after the APK is uploaded so a failing test never hides the build artifact.
       - name: Run unit tests
-        continue-on-error: true
         run: gradle :app:testDebugUnitTest --stacktrace
 
       - name: Build Release APK (when signing secrets are provided)
