@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">PDF Nova</string>
+    <string name="action_import_pdf">Import PDF</string>
+    <string name="cd_app_logo">PDF Nova Logo</string>
+</resources>
