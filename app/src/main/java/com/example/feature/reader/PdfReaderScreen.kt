@@ -1252,6 +1252,7 @@ private fun PdfPageCard(
                                     }
                                 )
                             }
+                            AnnotationType.SIGNATURE -> Unit
                             null -> Unit
                         }
                     }
