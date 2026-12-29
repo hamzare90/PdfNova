@@ -95,6 +95,85 @@ object AnnotationGeometry {
     }.getOrNull()
 }
 
+/**
+ * Where a saved signature sits on a page: the [rect] is normalized to the page
+ * (0..1 of width and height, origin top-left) so it survives zoom, re-render and
+ * page rotation the same way the other annotations do.
+ */
+data class SignaturePlacement(
+    val rect: NormalizedRect,
+    val signatureId: Long
+)
+
+object SignatureGeometry {
+    const val MIN_WIDTH = 0.05f
+    const val MIN_HEIGHT = 0.02f
+
+    fun encode(placement: SignaturePlacement): String = JSONObject().apply {
+        put("left", placement.rect.left.toDouble())
+        put("top", placement.rect.top.toDouble())
+        put("right", placement.rect.right.toDouble())
+        put("bottom", placement.rect.bottom.toDouble())
+        put("signatureId", placement.signatureId)
+    }.toString()
+
+    fun decode(json: String): SignaturePlacement? = runCatching {
+        val obj = JSONObject(json)
+        if (!obj.has("left") || !obj.has("right")) return null
+        SignaturePlacement(
+            rect = NormalizedRect(
+                left = obj.getDouble("left").toFloat(),
+                top = obj.getDouble("top").toFloat(),
+                right = obj.getDouble("right").toFloat(),
+                bottom = obj.getDouble("bottom").toFloat()
+            ),
+            signatureId = obj.optLong("signatureId", 0L)
+        )
+    }.getOrNull()
+
+    /**
+     * Keeps a dragged or resized signature inside the page and above a usable size.
+     */
+    fun clamp(rect: NormalizedRect): NormalizedRect {
+        val width = (rect.right - rect.left).coerceAtLeast(MIN_WIDTH)
+        val height = (rect.bottom - rect.top).coerceAtLeast(MIN_HEIGHT)
+        val left = rect.left.coerceIn(0f, 1f - width)
+        val top = rect.top.coerceIn(0f, 1f - height)
+        return NormalizedRect(
+            left = left,
+            top = top,
+            right = (left + width).coerceAtMost(1f),
+            bottom = (top + height).coerceAtMost(1f)
+        )
+    }
+
+    /**
+     * Sensible starting spot for a freshly chosen signature: centered horizontally,
+     * in the lower half of the page where signatures usually go.
+     *
+     * @param imageAspect width / height of the signature image.
+     * @param pageAspect height / width of the page.
+     */
+    fun defaultPlacement(
+        signatureId: Long,
+        imageAspect: Float,
+        pageAspect: Float = 1.414f,
+        widthFraction: Float = 0.42f
+    ): SignaturePlacement {
+        val safeImageAspect = if (imageAspect.isFinite() && imageAspect > 0.05f) imageAspect else 4f
+        val safePageAspect = if (pageAspect.isFinite() && pageAspect > 0.05f) pageAspect else 1.414f
+        val width = widthFraction.coerceIn(MIN_WIDTH, 0.9f)
+        // Height as a fraction of page height that keeps the image aspect intact.
+        val height = (width / (safeImageAspect * safePageAspect)).coerceIn(MIN_HEIGHT, 0.9f)
+        val left = ((1f - width) / 2f).coerceAtLeast(0f)
+        val top = ((1f - height) * 0.68f).coerceAtLeast(0f)
+        return SignaturePlacement(
+            rect = NormalizedRect(left, top, left + width, top + height),
+            signatureId = signatureId
+        )
+    }
+}
+
 object PageRangeParser {
     /**
      * Parses a 1-based page range string such as "1-3, 5, 7-9" into unique 0-based page indices.

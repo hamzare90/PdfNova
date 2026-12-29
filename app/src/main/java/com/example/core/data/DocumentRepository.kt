@@ -1,6 +1,7 @@
 package com.example.core.data
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
@@ -11,9 +12,11 @@ import com.example.core.database.DocumentEntity
 import com.example.core.database.FolderEntity
 import com.example.core.database.PdfNovaDatabase
 import com.example.core.database.ReadingSessionEntity
+import com.example.core.database.SignatureEntity
 import com.example.core.pdf.FileFormatters
 import com.example.core.pdf.PdfEngine
 import com.example.core.pdf.SampleGuideGenerator
+import com.example.core.signature.SignatureStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -41,6 +44,8 @@ class DocumentRepository(
     fun observeBookmarks(docId: Long): Flow<List<BookmarkEntity>> = db.bookmarkDao().observeForDocument(docId)
     fun observeAnnotations(docId: Long): Flow<List<AnnotationEntity>> = db.annotationDao().observeForDocument(docId)
     fun observeAiMessages(docId: Long): Flow<List<AiMessageEntity>> = db.aiMessageDao().observeForDocument(docId)
+
+    fun observeSignatures(): Flow<List<SignatureEntity>> = db.signatureDao().observeAll()
 
     suspend fun getDocumentById(id: Long): DocumentEntity? = db.documentDao().getById(id)
     suspend fun getAnnotationsForDocument(docId: Long): List<AnnotationEntity> = db.annotationDao().getForDocument(docId)
@@ -184,6 +189,33 @@ class DocumentRepository(
     suspend fun deleteBookmark(bookmark: BookmarkEntity) = db.bookmarkDao().delete(bookmark)
 
     suspend fun insertAnnotation(annotation: AnnotationEntity): Long = db.annotationDao().insert(annotation)
+
+    /**
+     * Stores a freshly drawn signature: trims the empty margins, writes the PNG and
+     * records it so it can be reused on other pages and documents.
+     */
+    suspend fun saveSignature(bitmap: Bitmap, label: String): SignatureEntity? = withContext(Dispatchers.IO) {
+        runCatching {
+            val trimmed = SignatureStore.trimTransparent(bitmap)
+            val file = SignatureStore.saveBitmap(context, trimmed)
+                ?: error("Could not write the signature image.")
+            val cleanLabel = label.trim().ifBlank { "Signature" }
+            val entity = SignatureEntity(label = cleanLabel, filePath = file.absolutePath)
+            val id = db.signatureDao().insert(entity)
+            entity.copy(id = id)
+        }.onFailure { Log.e(TAG, "Saving signature failed", it) }.getOrNull()
+    }
+
+    suspend fun markSignatureUsed(signatureId: Long) {
+        runCatching { db.signatureDao().markUsed(signatureId) }
+    }
+
+    suspend fun deleteSignature(signature: SignatureEntity) = withContext(Dispatchers.IO) {
+        runCatching { db.signatureDao().delete(signature) }
+        runCatching { File(signature.filePath).delete() }
+        Unit
+    }
+
     suspend fun deleteAnnotationById(id: Long) = db.annotationDao().deleteById(id)
 
     suspend fun saveAiMessage(docId: Long, role: String, content: String, languageCode: String) {

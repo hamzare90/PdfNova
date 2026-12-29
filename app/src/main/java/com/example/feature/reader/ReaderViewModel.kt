@@ -12,10 +12,14 @@ import com.example.core.database.AnnotationEntity
 import com.example.core.database.AnnotationType
 import com.example.core.database.BookmarkEntity
 import com.example.core.database.DocumentEntity
+import com.example.core.database.SignatureEntity
 import com.example.core.i18n.AppLanguage
 import com.example.core.pdf.PdfMetadata
 import com.example.core.pdf.PdfOpenResult
 import com.example.core.pdf.PdfSearchHit
+import com.example.core.pdf.NormalizedRect
+import com.example.core.pdf.SignatureGeometry
+import com.example.core.pdf.SignaturePlacement
 import com.example.core.pdf.TocItem
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -66,6 +70,12 @@ class ReaderViewModel(
 
     val aiMessages: StateFlow<List<AiMessageEntity>> = repo.observeAiMessages(docId)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val signatures: StateFlow<List<SignatureEntity>> = repo.observeSignatures()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _exportedFile = MutableStateFlow<File?>(null)
+    val exportedFile: StateFlow<File?> = _exportedFile.asStateFlow()
 
     private val _toc = MutableStateFlow<List<TocItem>>(emptyList())
     val toc: StateFlow<List<TocItem>> = _toc.asStateFlow()
@@ -239,13 +249,53 @@ class ReaderViewModel(
             pdfEngine.exportAnnotatedPdf(File(doc.filePath), list, outFile, activePassword)
                 .onSuccess {
                     repo.registerLocalPdfFile(outFile, "${doc.title} (Annotated)")
-                    _toast.tryEmit("Exported annotated PDF to Library")
+                    _exportedFile.value = outFile
+                    _toast.tryEmit("Exported PDF to Library")
                 }
                 .onFailure {
                     _toast.tryEmit(it.localizedMessage ?: "Export failed")
                 }
         }
     }
+
+    fun consumeExportedFile() {
+        _exportedFile.value = null
+    }
+
+    /**
+     * Persists a drawn signature and hands the stored entity back so the reader can
+     * start placing it right away.
+     */
+    fun saveSignature(bitmap: Bitmap, label: String, onSaved: (SignatureEntity?) -> Unit) {
+        viewModelScope.launch {
+            val saved = repo.saveSignature(bitmap, label)
+            onSaved(saved)
+        }
+    }
+
+    fun deleteSignature(signature: SignatureEntity) {
+        viewModelScope.launch { repo.deleteSignature(signature) }
+    }
+
+    /**
+     * Drops a saved signature onto a page. The placement rect is stored normalized so
+     * the stamp lands in the same spot at every zoom level and in the exported PDF.
+     */
+    fun placeSignature(pageIndex: Int, signature: SignatureEntity, rect: NormalizedRect) {
+        val placement = SignaturePlacement(rect = SignatureGeometry.clamp(rect), signatureId = signature.id)
+        viewModelScope.launch { repo.markSignatureUsed(signature.id) }
+        addAnnotation(
+            pageIndex = pageIndex,
+            type = AnnotationType.SIGNATURE,
+            colorArgb = 0xFF111827L,
+            geometryJson = SignatureGeometry.encode(placement),
+            strokeWidth = 0f,
+            textContent = signature.filePath
+        )
+    }
+
+    fun signatureImageAspect(signature: SignatureEntity): Float =
+        com.example.core.signature.SignatureStore.imageAspect(signature.filePath)
 
     fun runAiQuickAction(action: AiQuickAction, language: AppLanguage) {
         val doc = activeDocument ?: return

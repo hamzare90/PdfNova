@@ -2,6 +2,7 @@ package com.example.feature.reader
 
 import android.app.Activity
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -11,6 +12,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -18,6 +20,7 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -27,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -55,6 +59,8 @@ import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FormatStrikethrough
 import androidx.compose.material.icons.filled.FormatUnderlined
 import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.Gesture
+import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Highlight
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
@@ -93,6 +99,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -104,11 +112,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -119,10 +129,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.database.AnnotationEntity
 import com.example.core.database.AnnotationType
+import com.example.core.database.SignatureEntity
 import com.example.core.datastore.PageLayoutMode
 import com.example.core.datastore.ScrollDirection
 import com.example.core.datastore.UserPreferences
@@ -131,7 +144,13 @@ import com.example.core.pdf.AnnotationGeometry
 import com.example.core.pdf.FileFormatters
 import com.example.core.pdf.NormalizedPoint
 import com.example.core.pdf.NormalizedRect
+import com.example.core.pdf.SignatureGeometry
+import com.example.core.signature.SignatureStore
+import com.example.core.ui.shareFile
 import com.example.core.ui.sharePdfFile
+import com.example.feature.signature.SignaturePadDialog
+import com.example.feature.signature.SignaturePickerSheet
+import com.example.feature.signature.SignatureThumbnail
 import com.example.feature.ai.AiAssistantSheet
 import com.example.ui.theme.HighlightMint
 import com.example.ui.theme.HighlightRose
@@ -139,7 +158,15 @@ import com.example.ui.theme.HighlightSky
 import com.example.ui.theme.HighlightViolet
 import com.example.ui.theme.HighlightYellow
 import com.example.ui.theme.NovaTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
+
+private data class SignatureDraft(
+    val signature: SignatureEntity,
+    val rect: NormalizedRect
+)
 
 private val InvertColorMatrix = ColorMatrix(
     floatArrayOf(
@@ -196,6 +223,21 @@ fun PdfReaderScreen(
     var showMetadataSheet by remember { mutableStateOf(false) }
     var showAiSheet by remember { mutableStateOf(openAiInitially) }
     var showThumbStrip by remember { mutableStateOf(false) }
+
+    val signatures by viewModel.signatures.collectAsStateWithLifecycle()
+    val exportedFile by viewModel.exportedFile.collectAsStateWithLifecycle()
+    var showSignatureSheet by remember { mutableStateOf(false) }
+    var showSignaturePad by remember { mutableStateOf(false) }
+    var showSignatureExportPrompt by remember { mutableStateOf(false) }
+    var signatureDraft by remember { mutableStateOf<SignatureDraft?>(null) }
+
+    val startSignaturePlacement: (SignatureEntity) -> Unit = { signature ->
+        val placement = SignatureGeometry.defaultPlacement(
+            signatureId = signature.id,
+            imageAspect = viewModel.signatureImageAspect(signature)
+        )
+        signatureDraft = SignatureDraft(signature, placement.rect)
+    }
 
     var currentPage by remember { mutableIntStateOf(0) }
     var scale by remember { mutableFloatStateOf(1f) }
@@ -326,8 +368,8 @@ fun PdfReaderScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(activeAnnotationTool) {
-                            if (activeAnnotationTool == null) {
+                        .pointerInput(activeAnnotationTool, signatureDraft == null) {
+                            if (activeAnnotationTool == null && signatureDraft == null) {
                                 detectTapGestures(
                                     onTap = { showChrome = !showChrome },
                                     onDoubleTap = {
@@ -340,8 +382,8 @@ fun PdfReaderScreen(
                                 )
                             }
                         }
-                        .pointerInput(activeAnnotationTool) {
-                            if (activeAnnotationTool == null) {
+                        .pointerInput(activeAnnotationTool, signatureDraft == null) {
+                            if (activeAnnotationTool == null && signatureDraft == null) {
                                 detectTransformGestures { _, pan, zoom, _ ->
                                     val newScale = (scale * zoom).coerceIn(1f, 4.5f)
                                     scale = newScale
@@ -364,7 +406,7 @@ fun PdfReaderScreen(
                     if (isVerticalContinuous) {
                         LazyColumn(
                             state = listState,
-                            userScrollEnabled = activeAnnotationTool == null && scale <= 1.05f,
+                            userScrollEnabled = activeAnnotationTool == null && scale <= 1.05f && signatureDraft == null,
                             contentPadding = PaddingValues(top = 82.dp, bottom = 140.dp, start = 10.dp, end = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.fillMaxSize()
@@ -377,6 +419,10 @@ fun PdfReaderScreen(
                                     activeTool = activeAnnotationTool,
                                     activeColorArgb = activeColorArgb,
                                     renderPage = { idx, w -> viewModel.renderPage(idx, w) },
+                                    signatureDraft = if (signatureDraft != null && currentPage == pageIndex) signatureDraft else null,
+                                    onSignatureDraftChange = { updated ->
+                                        signatureDraft = signatureDraft?.copy(rect = updated)
+                                    },
                                     onCommitAnnotation = { type, color, geo, stroke ->
                                         viewModel.addAnnotation(pageIndex, type, color, geo, stroke)
                                     },
@@ -389,7 +435,7 @@ fun PdfReaderScreen(
                     } else {
                         HorizontalPager(
                             state = pagerState,
-                            userScrollEnabled = activeAnnotationTool == null && scale <= 1.05f,
+                            userScrollEnabled = activeAnnotationTool == null && scale <= 1.05f && signatureDraft == null,
                             modifier = Modifier.fillMaxSize()
                         ) { pageIndex ->
                             Box(
@@ -405,6 +451,10 @@ fun PdfReaderScreen(
                                     activeTool = activeAnnotationTool,
                                     activeColorArgb = activeColorArgb,
                                     renderPage = { idx, w -> viewModel.renderPage(idx, w) },
+                                    signatureDraft = if (signatureDraft != null && currentPage == pageIndex) signatureDraft else null,
+                                    onSignatureDraftChange = { updated ->
+                                        signatureDraft = signatureDraft?.copy(rect = updated)
+                                    },
                                     onCommitAnnotation = { type, color, geo, stroke ->
                                         viewModel.addAnnotation(pageIndex, type, color, geo, stroke)
                                     },
@@ -428,7 +478,7 @@ fun PdfReaderScreen(
 
                 // Top Glass Floating Chrome
                 AnimatedVisibility(
-                    visible = showChrome,
+                    visible = showChrome && signatureDraft == null,
                     enter = fadeIn(),
                     exit = fadeOut(),
                     modifier = Modifier.align(Alignment.TopCenter)
@@ -486,7 +536,7 @@ fun PdfReaderScreen(
 
                 // Bottom Glass Toolbar + Annotation Bar
                 AnimatedVisibility(
-                    visible = showChrome,
+                    visible = showChrome && signatureDraft == null,
                     enter = fadeIn(),
                     exit = fadeOut(),
                     modifier = Modifier.align(Alignment.BottomCenter)
@@ -568,6 +618,20 @@ fun PdfReaderScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        Surface(
+                                            onClick = { showSignatureSheet = true },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = Color.Transparent
+                                        ) {
+                                            Box(Modifier.padding(10.dp)) {
+                                                Icon(
+                                                    Icons.Filled.Gesture,
+                                                    contentDescription = strings.signDocument,
+                                                    tint = tokens.accentCyan,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
                                         listOf(
                                             AnnotationType.HIGHLIGHT to Icons.Filled.Highlight,
                                             AnnotationType.UNDERLINE to Icons.Filled.FormatUnderlined,
@@ -688,6 +752,55 @@ fun PdfReaderScreen(
                     }
                 }
 
+                // Signature placement bar (drag to move, corner handle to resize)
+                AnimatedVisibility(
+                    visible = signatureDraft != null,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = Color(0xF0101733),
+                        border = BorderStroke(1.dp, tokens.accentCyan.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = strings.signaturePlaceHint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFB9C4E4)
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TextButton(onClick = { signatureDraft = null }) {
+                                    Text(strings.cancel, color = Color.White)
+                                }
+                                Button(
+                                    onClick = {
+                                        val draft = signatureDraft
+                                        if (draft != null) {
+                                            viewModel.placeSignature(currentPage, draft.signature, draft.rect)
+                                            signatureDraft = null
+                                            showSignatureExportPrompt = true
+                                            scope.launch { snackbarHostState.showSnackbar(strings.signaturePlaced) }
+                                        }
+                                    }
+                                ) { Text(strings.signaturePlace) }
+                            }
+                        }
+                    }
+                }
+
                 // Modals & Dialogs
                 pendingTextAnchor?.let { (pIdx, anchor) ->
                     val isNote = activeAnnotationTool == AnnotationType.NOTE
@@ -719,6 +832,64 @@ fun PdfReaderScreen(
                         },
                         dismissButton = {
                             TextButton(onClick = { pendingTextAnchor = null }) { Text(strings.cancel) }
+                        }
+                    )
+                }
+
+                if (showSignatureSheet) {
+                    SignaturePickerSheet(
+                        title = strings.signatureTitle,
+                        pickLabel = strings.signaturePickSaved,
+                        drawNewLabel = strings.signatureDrawNew,
+                        emptyLabel = strings.signatureEmptyList,
+                        deleteLabel = strings.signatureDelete,
+                        signatures = signatures,
+                        onPick = { signature ->
+                            showSignatureSheet = false
+                            startSignaturePlacement(signature)
+                        },
+                        onDrawNew = {
+                            showSignatureSheet = false
+                            showSignaturePad = true
+                        },
+                        onDelete = { signature -> viewModel.deleteSignature(signature) },
+                        onDismiss = { showSignatureSheet = false }
+                    )
+                }
+
+                if (showSignatureExportPrompt) {
+                    AlertDialog(
+                        onDismissRequest = { showSignatureExportPrompt = false },
+                        title = { Text(strings.signatureAddedTitle) },
+                        text = { Text(strings.signaturePlaced) },
+                        confirmButton = {
+                            Button(onClick = {
+                                showSignatureExportPrompt = false
+                                viewModel.exportAnnotatedPdf()
+                            }) { Text(strings.signatureExportShare) }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showSignatureExportPrompt = false }) {
+                                Text(strings.signatureKeepEditing)
+                            }
+                        }
+                    )
+                }
+
+                val exportedPdf = exportedFile
+                if (exportedPdf != null) {
+                    AlertDialog(
+                        onDismissRequest = { viewModel.consumeExportedFile() },
+                        title = { Text(strings.signatureExportNow) },
+                        text = { Text("${strings.signedPdfReady}\n${exportedPdf.name}") },
+                        confirmButton = {
+                            Button(onClick = {
+                                shareFile(context, exportedPdf, doc.title)
+                                viewModel.consumeExportedFile()
+                            }) { Text(strings.share) }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { viewModel.consumeExportedFile() }) { Text(strings.done) }
                         }
                     )
                 }
@@ -913,6 +1084,30 @@ fun PdfReaderScreen(
             }
         }
 
+        if (showSignaturePad) {
+            SignaturePadDialog(
+                title = strings.signatureTitle,
+                hint = strings.signaturePadHint,
+                nameLabel = strings.signatureNameLabel,
+                initialName = "${strings.signatureTitle} ${signatures.size + 1}",
+                clearLabel = strings.signatureClear,
+                undoLabel = strings.signatureUndoStroke,
+                saveLabel = strings.signatureSaveAction,
+                cancelLabel = strings.cancel,
+                needInkMessage = strings.signatureNeedInk,
+                onDismiss = { showSignaturePad = false },
+                onSave = { bitmap, name ->
+                    viewModel.saveSignature(bitmap, name) { saved ->
+                        showSignaturePad = false
+                        if (saved != null) {
+                            scope.launch { snackbarHostState.showSnackbar(strings.signatureSaved) }
+                            startSignaturePlacement(saved)
+                        }
+                    }
+                }
+            )
+        }
+
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
@@ -932,12 +1127,19 @@ private fun PdfPageCard(
     activeColorArgb: Long,
     renderPage: suspend (Int, Int) -> Bitmap?,
     onCommitAnnotation: (AnnotationType, Long, String, Float) -> Unit,
-    onRequestTextAnchor: (NormalizedPoint) -> Unit
+    onRequestTextAnchor: (NormalizedPoint) -> Unit,
+    signatureDraft: SignatureDraft? = null,
+    onSignatureDraftChange: (NormalizedRect) -> Unit = {}
 ) {
     var bitmap by remember(pageIndex) { mutableStateOf<Bitmap?>(null) }
     val activeStroke = remember { mutableStateListOf<NormalizedPoint>() }
     var activeRectStart by remember { mutableStateOf<NormalizedPoint?>(null) }
     var activeRectEnd by remember { mutableStateOf<NormalizedPoint?>(null) }
+
+    val signaturePaths = remember(pageAnnotations) {
+        pageAnnotations.filter { it.type == AnnotationType.SIGNATURE.name }.map { it.textContent }
+    }
+    val signatureBitmaps = rememberSignatureBitmaps(signaturePaths)
 
     LaunchedEffect(pageIndex) {
         bitmap = renderPage(pageIndex, 1280)
@@ -1102,6 +1304,18 @@ private fun PdfPageCard(
                                 drawPath(path, color = color, style = Stroke(width = 6f, cap = StrokeCap.Round, join = StrokeJoin.Round))
                             }
                         }
+                        AnnotationType.SIGNATURE -> {
+                            val placement = SignatureGeometry.decode(ann.geometryJson) ?: return@forEach
+                            val image = signatureBitmaps[ann.textContent] ?: return@forEach
+                            val r = placement.rect
+                            val dstWidth = ((r.right - r.left) * w).roundToInt().coerceAtLeast(1)
+                            val dstHeight = ((r.bottom - r.top) * h).roundToInt().coerceAtLeast(1)
+                            drawImage(
+                                image = image,
+                                dstOffset = IntOffset((r.left * w).roundToInt(), (r.top * h).roundToInt()),
+                                dstSize = IntSize(dstWidth, dstHeight)
+                            )
+                        }
                         AnnotationType.NOTE -> {
                             val anchor = AnnotationGeometry.decodeAnchor(ann.geometryJson) ?: return@forEach
                             drawRoundRect(
@@ -1139,6 +1353,16 @@ private fun PdfPageCard(
                 }
             }
 
+            // Live signature placement (move by dragging, resize from the corner handle)
+            val draft = signatureDraft
+            if (draft != null) {
+                SignaturePlacementOverlay(
+                    rect = draft.rect,
+                    path = draft.signature.filePath,
+                    onRectChange = onSignatureDraftChange
+                )
+            }
+
             // Render crisp text/note badges as Compose overlays (full Arabic RTL support!)
             pageAnnotations.filter { it.type == AnnotationType.TEXT.name || it.type == AnnotationType.NOTE.name }.forEach { ann ->
                 val anchor = AnnotationGeometry.decodeAnchor(ann.geometryJson) ?: return@forEach
@@ -1165,6 +1389,98 @@ private fun PdfPageCard(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun rememberSignatureBitmaps(paths: List<String>): Map<String, ImageBitmap> {
+    var cache by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
+    LaunchedEffect(paths) {
+        val missing = paths.filter { it.isNotBlank() && !cache.containsKey(it) }
+        if (missing.isEmpty()) return@LaunchedEffect
+        val loaded = withContext(Dispatchers.IO) {
+            missing.mapNotNull { path ->
+                SignatureStore.loadBitmap(path)?.let { bitmap -> path to bitmap.asImageBitmap() }
+            }
+        }
+        if (loaded.isNotEmpty()) cache = cache + loaded
+    }
+    return cache
+}
+
+@Composable
+private fun SignaturePlacementOverlay(
+    rect: NormalizedRect,
+    path: String,
+    onRectChange: (NormalizedRect) -> Unit
+) {
+    val density = LocalDensity.current
+    val latestRect = rememberUpdatedState(rect)
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+        val heightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+        val boxWidth = ((rect.right - rect.left) * widthPx).coerceAtLeast(56f)
+        val boxHeight = ((rect.bottom - rect.top) * heightPx).coerceAtLeast(28f)
+        Box(
+            modifier = Modifier
+                .offset { IntOffset((rect.left * widthPx).roundToInt(), (rect.top * heightPx).roundToInt()) }
+                .size(
+                    width = with(density) { boxWidth.toDp() },
+                    height = with(density) { boxHeight.toDp() }
+                )
+                .border(1.5.dp, Color(0xFF38BDF8), RoundedCornerShape(6.dp))
+                .pointerInput(Unit) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        val r = latestRect.value
+                        val dx = dragAmount.x / widthPx
+                        val dy = dragAmount.y / heightPx
+                        onRectChange(
+                            SignatureGeometry.clamp(
+                                r.copy(
+                                    left = r.left + dx,
+                                    top = r.top + dy,
+                                    right = r.right + dx,
+                                    bottom = r.bottom + dy
+                                )
+                            )
+                        )
+                    }
+                }
+        ) {
+            SignatureThumbnail(
+                path = path,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.FillBounds
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(30.dp)
+                    .background(Color(0xFF38BDF8), CircleShape)
+                    .pointerInput(Unit) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            val r = latestRect.value
+                            val dw = dragAmount.x / widthPx
+                            val dh = dragAmount.y / heightPx
+                            onRectChange(
+                                SignatureGeometry.clamp(
+                                    r.copy(right = r.right + dw, bottom = r.bottom + dh)
+                                )
+                            )
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Filled.OpenWith,
+                    contentDescription = null,
+                    tint = Color(0xFF06121F),
+                    modifier = Modifier.size(16.dp)
+                )
             }
         }
     }

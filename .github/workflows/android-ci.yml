@@ -31,16 +31,21 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      # app/build.gradle.kts points the debug signing config at ${rootDir}/debug.keystore,
-      # which is not committed, so CI creates it before building.
-      - name: Generate debug keystore
+      # app/build.gradle.kts points the debug signing config at ${rootDir}/debug.keystore.
+      # The repository ships a debug keystore so every CI build is signed with the same
+      # key and a new APK installs over the previous one; generate one only if it is missing.
+      - name: Prepare debug keystore
         run: |
-          keytool -genkeypair -v \
-            -keystore debug.keystore \
-            -storepass android -keypass android \
-            -alias androiddebugkey \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+          if [ -f debug.keystore ]; then
+            echo "Using the committed debug keystore for a stable signing key."
+          else
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android -keypass android \
+              -alias androiddebugkey \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
 
       - name: Build Debug APK
         run: gradle :app:assembleDebug --stacktrace
