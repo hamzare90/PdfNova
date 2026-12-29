@@ -139,3 +139,24 @@ interface AiMessageDao {
     @Query("DELETE FROM ai_messages WHERE documentId = :docId")
     suspend fun clearForDocument(docId: Long)
 }
+
+@Dao
+interface SignatureDao {
+    @Query("SELECT * FROM signatures ORDER BY lastUsedAt DESC, createdAt DESC")
+    fun observeAll(): Flow<List<SignatureEntity>>
+
+    @Query("SELECT * FROM signatures WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): SignatureEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(signature: SignatureEntity): Long
+
+    @Query("UPDATE signatures SET lastUsedAt = :timestamp WHERE id = :id")
+    suspend fun markUsed(id: Long, timestamp: Long = System.currentTimeMillis())
+
+    @Query("UPDATE signatures SET label = :label WHERE id = :id")
+    suspend fun rename(id: Long, label: String)
+
+    @Delete
+    suspend fun delete(signature: SignatureEntity)
+}

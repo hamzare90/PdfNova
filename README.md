@@ -29,7 +29,8 @@
 
 ### 4. Editing, Annotation & PDF Studio
 - **Annotations** saved in Room with **Undo / Redo**: Highlight, Underline, Strikethrough, Freehand Draw, Text Labels, and Sticky Notes in 5 accent colors.
-- **Export Annotated PDF**: Burns annotations directly into a new PDF via Android `Canvas` overlays (preserving Unicode/Arabic text).
+- **Signatures**: draw a signature with a finger on the pad, save it for reuse, place it on any page, drag it into position, pull the corner to resize, then export or share the signed PDF.
+- **Export Annotated PDF**: Burns annotations and signatures directly into a new PDF via Android `Canvas` overlays (preserving Unicode/Arabic text).
 - **On-Device PDF Studio Tools**:
   - Merge multiple PDFs
   - Split / Extract pages by custom range (e.g. `1-3, 5`)
@@ -63,6 +64,7 @@ app/src/main/java/com/example/
 │   ├── datastore/                # ReadingPreferencesStore
 │   ├── i18n/AppStrings.kt        # EN / AR (RTL) / FR localization
 │   ├── pdf/                      # PdfEngine, PdfModels, SampleGuideGenerator
+│   ├── signature/SignatureStore.kt  # Signature PNG storage, trimming, stroke rendering
 │   └── ui/                       # Glassmorphic design system & shared dialogs
 ├── feature/
 │   ├── ai/AiAssistantSheet.kt
@@ -70,6 +72,7 @@ app/src/main/java/com/example/
 │   ├── library/LibraryScreen.kt
 │   ├── reader/                   # PdfReaderScreen, ReaderViewModel
 │   ├── settings/SettingsScreen.kt
+│   ├── signature/SignatureUi.kt  # Signature pad dialog & saved-signature picker
 │   └── tools/                    # ToolsScreen, ToolsViewModel
 └── ui/theme/                     # Color, Type, Theme tokens
 ```

@@ -2,6 +2,7 @@ package com.example.core.pdf
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
 import android.graphics.Paint
@@ -533,6 +534,17 @@ class PdfEngine(private val context: Context) {
                     paint.style = Paint.Style.FILL
                     paint.textSize = (width * 0.032f).coerceAtLeast(24f)
                     canvas.drawText(ann.textContent, anchor.x * width, anchor.y * height, paint)
+                }
+                AnnotationType.SIGNATURE -> {
+                    val placement = SignatureGeometry.decode(ann.geometryJson) ?: return@forEach
+                    val signatureBitmap = runCatching { BitmapFactory.decodeFile(ann.textContent) }.getOrNull()
+                        ?: return@forEach
+                    val r = placement.rect
+                    val dst = RectF(r.left * width, r.top * height, r.right * width, r.bottom * height)
+                    if (dst.width() > 0f && dst.height() > 0f) {
+                        canvas.drawBitmap(signatureBitmap, null, dst, null)
+                    }
+                    signatureBitmap.recycle()
                 }
                 AnnotationType.NOTE -> {
                     val anchor = AnnotationGeometry.decodeAnchor(ann.geometryJson) ?: return@forEach

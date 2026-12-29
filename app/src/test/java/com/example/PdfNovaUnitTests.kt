@@ -8,6 +8,8 @@ import com.example.core.pdf.FileFormatters
 import com.example.core.pdf.NormalizedPoint
 import com.example.core.pdf.NormalizedRect
 import com.example.core.pdf.PageRangeParser
+import com.example.core.pdf.SignatureGeometry
+import com.example.core.pdf.SignaturePlacement
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -79,4 +81,41 @@ class PdfNovaUnitTests {
         assertEquals("Home", stringsFor(AppLanguage.ENGLISH).navHome)
         assertEquals("Accueil", stringsFor(AppLanguage.FRENCH).navHome)
     }
+
+    @Test
+    fun signatureGeometry_roundTripsAndClampsToThePage() {
+        val placement = SignaturePlacement(NormalizedRect(0.2f, 0.6f, 0.7f, 0.72f), signatureId = 7L)
+        val decoded = SignatureGeometry.decode(SignatureGeometry.encode(placement))
+        assertNotNull(decoded)
+        assertEquals(7L, decoded!!.signatureId)
+        assertEquals(0.2f, decoded.rect.left, 0.001f)
+        assertEquals(0.72f, decoded.rect.bottom, 0.001f)
+
+        val draggedOffPage = SignatureGeometry.clamp(NormalizedRect(0.8f, 0.9f, 1.4f, 1.3f))
+        assertTrue(draggedOffPage.left >= 0f && draggedOffPage.top >= 0f)
+        assertTrue(draggedOffPage.right <= 1f && draggedOffPage.bottom <= 1f)
+        assertEquals(0.6f, draggedOffPage.right - draggedOffPage.left, 0.001f)
+        assertEquals(0.4f, draggedOffPage.bottom - draggedOffPage.top, 0.001f)
+
+        // A collapsed rect grows back to the minimum usable size (float rounding allowed for).
+        val collapsed = SignatureGeometry.clamp(NormalizedRect(0.5f, 0.5f, 0.5f, 0.5f))
+        assertTrue(collapsed.right - collapsed.left >= SignatureGeometry.MIN_WIDTH - 0.0005f)
+        assertTrue(collapsed.bottom - collapsed.top >= SignatureGeometry.MIN_HEIGHT - 0.0005f)
+    }
+
+    @Test
+    fun signatureDefaultPlacement_keepsTheDrawnShape() {
+        val placement = SignatureGeometry.defaultPlacement(signatureId = 3L, imageAspect = 4f, pageAspect = 1.414f)
+        val rect = placement.rect
+        assertEquals(3L, placement.signatureId)
+        assertTrue(rect.left >= 0f && rect.right <= 1f && rect.top >= 0f && rect.bottom <= 1f)
+        val displayedAspect = (rect.right - rect.left) / ((rect.bottom - rect.top) * 1.414f)
+        assertEquals(4f, displayedAspect, 0.15f)
+    }
+
+    @Test
+    fun signatureTypeIsAPersistedAnnotationKind() {
+        assertTrue(com.example.core.database.AnnotationType.entries.any { it.name == "SIGNATURE" })
+    }
+
 }

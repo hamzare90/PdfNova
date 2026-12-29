@@ -70,7 +70,8 @@ enum class AnnotationType {
     STRIKETHROUGH,
     DRAW,
     TEXT,
-    NOTE
+    NOTE,
+    SIGNATURE
 }
 
 @Entity(
@@ -137,4 +138,18 @@ data class AiMessageEntity(
     val content: String,
     val languageCode: String = "en",
     val timestamp: Long = System.currentTimeMillis()
+)
+
+/**
+ * A reusable signature drawn by the user. The PNG lives in the app's private
+ * files directory (files/signatures) and keeps a transparent background so it
+ * can be stamped onto a PDF page without covering the text underneath.
+ */
+@Entity(tableName = "signatures")
+data class SignatureEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val label: String,
+    val filePath: String,
+    val createdAt: Long = System.currentTimeMillis(),
+    val lastUsedAt: Long = 0L
 )
